@@ -56,10 +56,11 @@
         let
           craneLib = crane.mkLib pkgs;
           sharedAttrs = {
-            src = builtins.path {
-              name = "nix-installer-source";
-              path = self;
-              filter = (path: type: baseNameOf path != "nix" && baseNameOf path != ".github");
+            src = pkgs.lib.cleanSourceWith {
+              src = self;
+              filter = path: type:
+                (craneLib.filterCargoSources path type)
+                || (builtins.match ".*\\.(sh|service|socket|pp|json|plist)$" path != null);
             };
 
             # Required to link build scripts.
@@ -74,6 +75,7 @@
               "CXX_${stdenv.hostPlatform.rust.cargoEnvVarTarget}" = "${stdenv.cc.targetPrefix}c++";
               "CARGO_TARGET_${stdenv.hostPlatform.rust.cargoEnvVarTarget}_LINKER" = "${stdenv.cc.targetPrefix}cc";
               CARGO_BUILD_TARGET = stdenv.hostPlatform.rust.rustcTarget;
+              RUSTFLAGS = "--cfg tokio_unstable";
             };
           };
         in
@@ -87,7 +89,6 @@
           '';
 
           env = sharedAttrs.env // {
-            RUSTFLAGS = "--cfg tokio_unstable";
             NIX_TARBALL_URL = "${nix_tarball_url_prefix}${pkgs.stdenv.hostPlatform.system}.tar.xz";
             DETERMINATE_NIX_TARBALL_PATH = nixTarballs.${stdenv.hostPlatform.system};
             DETERMINATE_NIXD_BINARY_PATH = optionalPathToDeterminateNixd stdenv.hostPlatform.system;
