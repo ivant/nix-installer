@@ -65,7 +65,7 @@ eyre = { version = "0.6.8", default-features = false, features = [ "track-caller
 [profile.release]
 strip = true  # Automatically strip symbols from the binary.
 opt-level = "z"  # Optimize for size.
-lto = true
+lto = "thin"
 
 [package.metadata.docs.rs]
 # NOTE(cole-h): We embed the Nix closure by reading from this environment variable, but this is not
