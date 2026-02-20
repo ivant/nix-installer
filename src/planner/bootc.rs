@@ -6,7 +6,10 @@ use crate::{
         common::{
             ConfigureNix, ConfigureUpstreamInitService, ProvisionDeterminateNixd, ProvisionNix,
         },
-        linux::{CreateUsersAndGroupsSysUsers, EnableSystemdUnit},
+        linux::{
+            provision_selinux::BOOTC_SELINUX_POLICY_PP_CONTENT, CreateUsersAndGroupsSysUsers,
+            EnableSystemdUnit, ProvisionSelinux,
+        },
         Action, StatefulAction,
     },
     distribution::Distribution,
@@ -15,6 +18,8 @@ use crate::{
 };
 
 use indoc::{formatdoc, indoc};
+
+const BOOTC_SELINUX_POLICY_PP_PATH: &str = "/usr/share/selinux/packages/nix-bootc.pp";
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "cli", derive(clap::Parser))]
@@ -139,13 +144,21 @@ impl Planner for Bootc {
             .boxed(),
         );
 
+        // Enable the nix.mount unit.
+        plan.push(
+            EnableSystemdUnit::plan("nix.mount")
+                .await
+                .map_err(PlannerError::Action)?
+                .boxed(),
+        );
+
         // Create "Ensure symlinked units resolve" unit that runs after the mount unit
         let ensure_symlinked_units_resolve_content = indoc! {
             r#"
             [Unit]
             Description=Ensure Nix related units which are symlinked resolve
-            After=nix.mount
-            Requires=nix.mount
+            After=nix.mount restore-nix-selinux-context.service
+            Requires=nix.mount restore-nix-selinux-context.service
             DefaultDependencies=no
 
             [Service]
@@ -170,6 +183,14 @@ impl Planner for Bootc {
             .await
             .map_err(PlannerError::Action)?
             .boxed(),
+        );
+
+        // Enable the ensure-symlinked-units-resolve.service.
+        plan.push(
+            EnableSystemdUnit::plan("ensure-symlinked-units-resolve.service")
+                .await
+                .map_err(PlannerError::Action)?
+                .boxed(),
         );
 
         // Create /nix directory. We'll install Nix there, then move it to the readonly image directory.
@@ -216,7 +237,69 @@ impl Planner for Bootc {
                 .boxed(),
         );
 
-        // TODO: Configure SELinux.
+        // Provision SELinux.
+        //
+        // Bootc containers always ship with SELinux.
+        // Even if /etc/selinux/config has SELINUX=disabled, it makes sense to install
+        // Nix SELinux policy to avoid problems if SELinux gets enabled in a later layer.
+        plan.push(
+            ProvisionSelinux::plan(
+                BOOTC_SELINUX_POLICY_PP_PATH.into(),
+                BOOTC_SELINUX_POLICY_PP_CONTENT,
+            )
+            .await
+            .map_err(PlannerError::Action)?
+            .boxed(),
+        );
+
+        // Create a service that restores SELinux contexts for /nix after the
+        // overlay mount.
+        let restore_nix_selinux_context = formatdoc! {
+            r#"
+            [Unit]
+            Description=Restore Nix SELinux context after mounting /nix
+            After=nix.mount
+            Requires=nix.mount
+            Before=nix-daemon.socket nix-daemon.service
+            DefaultDependencies=no
+            ConditionSecurity=selinux
+
+            [Service]
+            Type=oneshot
+            # Running the following two command takes precious time at boot,
+            # unfortunately it is hard to avoid this without adding SELinux
+            # denial related failure modes:
+            # - SELinux configuration may not get updated across Bootc image
+            #   changes (it is stored in /etc in binary format),
+            # - Overlay mounted /nix might need the attributes reset.
+            ExecStart=/usr/sbin/semodule --install {BOOTC_SELINUX_POLICY_PP_PATH}
+            ExecStart=/usr/sbin/restorecon -R /nix
+
+            [Install]
+            WantedBy=nix-daemon.socket nix-daemon.service
+            "#
+        };
+        plan.push(
+            CreateFile::plan(
+                self.systemd_unit_path("restore-nix-selinux-context.service"),
+                None,
+                None,
+                0o0644,
+                restore_nix_selinux_context.to_string(),
+                false,
+            )
+            .await
+            .map_err(PlannerError::Action)?
+            .boxed(),
+        );
+
+        // Enable the restore-nix-selinux-context.service.
+        plan.push(
+            EnableSystemdUnit::plan("restore-nix-selinux-context.service")
+                .await
+                .map_err(PlannerError::Action)?
+                .boxed(),
+        );
 
         // Configure upstream init service, but don't start daemon.
         plan.push(
@@ -246,22 +329,6 @@ impl Planner for Bootc {
         // container, because root is read-only and this is our mountpoint.
         plan.push(
             CreateDirectory::plan("/nix", None, None, 0o0755, true)
-                .await
-                .map_err(PlannerError::Action)?
-                .boxed(),
-        );
-
-        // Enable the nix.mount unit.
-        plan.push(
-            EnableSystemdUnit::plan("nix.mount")
-                .await
-                .map_err(PlannerError::Action)?
-                .boxed(),
-        );
-
-        // Enable the ensure-symlinked-units-resolve.service.
-        plan.push(
-            EnableSystemdUnit::plan("ensure-symlinked-units-resolve.service")
                 .await
                 .map_err(PlannerError::Action)?
                 .boxed(),
