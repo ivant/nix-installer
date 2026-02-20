@@ -101,6 +101,7 @@ match plan.install(feedback::devnull::DevNull{}, None).await {
 ```
 
 */
+pub mod bootc;
 pub mod linux;
 pub mod macos;
 pub mod ostree;
@@ -150,6 +151,13 @@ pub trait Planner: std::fmt::Debug + Send + Sync + dyn_clone::DynClone {
     async fn pre_install_check(&self) -> Result<(), PlannerError> {
         Ok(())
     }
+
+    /// Whether to run the self-test after installation.
+    /// Planners for environments where nix isn't immediately usable (e.g.
+    /// bootc container builds) should return false.
+    fn should_self_test(&self) -> bool {
+        true
+    }
 }
 
 dyn_clone::clone_trait_object!(Planner);
@@ -164,6 +172,9 @@ pub enum BuiltinPlanner {
     #[cfg_attr(not(target_os = "linux"), clap(hide = true))]
     /// A planner for the Valve Steam Deck running SteamOS
     SteamDeck(steam_deck::SteamDeck),
+    #[cfg_attr(not(target_os = "linux"), clap(hide = true))]
+    /// A planner for Bootc containers
+    Bootc(bootc::Bootc),
     #[cfg_attr(not(target_os = "linux"), clap(hide = true))]
     /// A planner suitable for immutable systems using ostree, such as Fedora Silverblue
     Ostree(ostree::Ostree),
@@ -231,8 +242,9 @@ impl BuiltinPlanner {
         }
 
         if Self::is_bootc_container() {
-            todo!("Bootc containers are not supported yet");
+            return Ok(Self::Bootc(bootc::Bootc::default().await?));
         }
+
         // OSTree detection should go after Bootc detection, since Bootc
         // currently relies on ostree and ships it.
         let is_ostree = std::process::Command::new("ostree")
@@ -252,6 +264,7 @@ impl BuiltinPlanner {
         match &mut built {
             BuiltinPlanner::Linux(inner) => inner.settings = settings,
             BuiltinPlanner::SteamDeck(inner) => inner.settings = settings,
+            BuiltinPlanner::Bootc(inner) => inner.settings = settings,
             BuiltinPlanner::Ostree(inner) => inner.settings = settings,
             BuiltinPlanner::Macos(inner) => inner.settings = settings,
         }
@@ -262,6 +275,7 @@ impl BuiltinPlanner {
         match self {
             BuiltinPlanner::Linux(inner) => &inner.settings,
             BuiltinPlanner::SteamDeck(inner) => &inner.settings,
+            BuiltinPlanner::Bootc(inner) => &inner.settings,
             BuiltinPlanner::Ostree(inner) => &inner.settings,
             BuiltinPlanner::Macos(inner) => &inner.settings,
         }
@@ -271,6 +285,7 @@ impl BuiltinPlanner {
         match self {
             BuiltinPlanner::Linux(inner) => &mut inner.settings,
             BuiltinPlanner::SteamDeck(inner) => &mut inner.settings,
+            BuiltinPlanner::Bootc(inner) => &mut inner.settings,
             BuiltinPlanner::Ostree(inner) => &mut inner.settings,
             BuiltinPlanner::Macos(inner) => &mut inner.settings,
         }
@@ -282,6 +297,7 @@ impl BuiltinPlanner {
         match self {
             BuiltinPlanner::Linux(inner) => inner.configured_settings().await,
             BuiltinPlanner::SteamDeck(inner) => inner.configured_settings().await,
+            BuiltinPlanner::Bootc(inner) => inner.configured_settings().await,
             BuiltinPlanner::Ostree(inner) => inner.configured_settings().await,
             BuiltinPlanner::Macos(inner) => inner.configured_settings().await,
         }
@@ -291,6 +307,7 @@ impl BuiltinPlanner {
         match self {
             BuiltinPlanner::Linux(planner) => InstallPlan::plan(planner).await,
             BuiltinPlanner::SteamDeck(planner) => InstallPlan::plan(planner).await,
+            BuiltinPlanner::Bootc(planner) => InstallPlan::plan(planner).await,
             BuiltinPlanner::Ostree(planner) => InstallPlan::plan(planner).await,
             BuiltinPlanner::Macos(planner) => InstallPlan::plan(planner).await,
         }
@@ -299,6 +316,7 @@ impl BuiltinPlanner {
         match self {
             BuiltinPlanner::Linux(i) => i.boxed(),
             BuiltinPlanner::SteamDeck(i) => i.boxed(),
+            BuiltinPlanner::Bootc(i) => i.boxed(),
             BuiltinPlanner::Ostree(i) => i.boxed(),
             BuiltinPlanner::Macos(i) => i.boxed(),
         }
@@ -308,6 +326,7 @@ impl BuiltinPlanner {
         match self {
             BuiltinPlanner::Linux(i) => i.typetag_name(),
             BuiltinPlanner::SteamDeck(i) => i.typetag_name(),
+            BuiltinPlanner::Bootc(i) => i.typetag_name(),
             BuiltinPlanner::Ostree(i) => i.typetag_name(),
             BuiltinPlanner::Macos(i) => i.typetag_name(),
         }
@@ -317,6 +336,7 @@ impl BuiltinPlanner {
         match self {
             BuiltinPlanner::Linux(i) => i.settings(),
             BuiltinPlanner::SteamDeck(i) => i.settings(),
+            BuiltinPlanner::Bootc(i) => i.settings(),
             BuiltinPlanner::Ostree(i) => i.settings(),
             BuiltinPlanner::Macos(i) => i.settings(),
         }
