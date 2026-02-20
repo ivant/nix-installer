@@ -52,7 +52,7 @@
 
       optionalPathToDeterminateNixd = system: if builtins.elem system systemsSupportedByDeterminateNixd then "${inputs.determinate.packages.${system}.default}/bin/determinate-nixd" else null;
 
-      installerPackage = { pkgs, stdenv, buildPackages }:
+      mkInstallerArgs = { pkgs, stdenv, buildPackages }:
         let
           craneLib = crane.mkLib pkgs;
           sharedAttrs = {
@@ -67,7 +67,7 @@
             depsBuildBuild = [ buildPackages.stdenv.cc ];
 
             env = {
-              # For whatever reason, these don’t seem to get set
+              # For whatever reason, these don't seem to get set
               # automatically when using crane.
               #
               # Possibly related: <https://github.com/NixOS/nixpkgs/pull/369424>
@@ -78,21 +78,29 @@
               RUSTFLAGS = "--cfg tokio_unstable";
             };
           };
-        in
-        craneLib.buildPackage (sharedAttrs // {
           cargoArtifacts = craneLib.buildDepsOnly sharedAttrs;
+          buildEnv = sharedAttrs.env // {
+            NIX_TARBALL_URL = "${nix_tarball_url_prefix}${pkgs.stdenv.hostPlatform.system}.tar.xz";
+            DETERMINATE_NIX_TARBALL_PATH = nixTarballs.${stdenv.hostPlatform.system};
+            DETERMINATE_NIXD_BINARY_PATH = optionalPathToDeterminateNixd stdenv.hostPlatform.system;
+          };
+        in {
+          inherit craneLib sharedAttrs cargoArtifacts buildEnv;
+        };
 
-          cargoTestExtraArgs = "--all";
+      installerPackage = { pkgs, stdenv, buildPackages }:
+        let common = mkInstallerArgs { inherit pkgs stdenv buildPackages; };
+        in
+        common.craneLib.buildPackage (common.sharedAttrs // {
+          inherit (common) cargoArtifacts;
+
+          doCheck = false;
 
           postInstall = ''
             cp nix-installer.sh $out/bin/nix-installer.sh
           '';
 
-          env = sharedAttrs.env // {
-            NIX_TARBALL_URL = "${nix_tarball_url_prefix}${pkgs.stdenv.hostPlatform.system}.tar.xz";
-            DETERMINATE_NIX_TARBALL_PATH = nixTarballs.${stdenv.hostPlatform.system};
-            DETERMINATE_NIXD_BINARY_PATH = optionalPathToDeterminateNixd stdenv.hostPlatform.system;
-          };
+          env = common.buildEnv;
         });
     in
     {
@@ -147,8 +155,14 @@
       checks = forAllSystems ({ system, pkgs, ... }:
         let
           check = import ./nix/check.nix { inherit pkgs; };
+          common = mkInstallerArgs { inherit pkgs; inherit (pkgs) stdenv buildPackages; };
         in
         {
+          cargo-test = common.craneLib.cargoTest (common.sharedAttrs // {
+            inherit (common) cargoArtifacts;
+            cargoTestExtraArgs = "--all";
+            env = common.buildEnv;
+          });
           check-rustfmt = pkgs.runCommand "check-rustfmt" { buildInputs = [ check.check-rustfmt ]; } ''
             cd ${./.}
             check-rustfmt
