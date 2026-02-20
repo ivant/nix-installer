@@ -56,6 +56,8 @@
         let
           craneLib = crane.mkLib pkgs;
           sharedAttrs = {
+            CARGO_PROFILE = "dev";
+
             src = pkgs.lib.cleanSourceWith {
               src = self;
               filter = path: type:
