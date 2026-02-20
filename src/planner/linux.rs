@@ -13,7 +13,7 @@ use crate::{
         },
         linux::{
             provision_selinux::{DETERMINATE_SELINUX_POLICY_PP_CONTENT, SELINUX_POLICY_PP_CONTENT},
-            Cleanup, ProvisionSelinux,
+            Cleanup, CreateUsersAndGroupsSysUsers, ProvisionSelinux,
         },
         StatefulAction,
     },
@@ -73,12 +73,21 @@ impl Planner for Linux {
                 .map_err(PlannerError::Action)?
                 .boxed(),
         );
-        plan.push(
-            CreateUsersAndGroups::plan(self.settings.clone())
-                .await
-                .map_err(PlannerError::Action)?
-                .boxed(),
-        );
+        if self.settings.use_systemd_sysusers {
+            plan.push(
+                CreateUsersAndGroupsSysUsers::plan(&self.settings, true)
+                    .await
+                    .map_err(PlannerError::Action)?
+                    .boxed(),
+            );
+        } else {
+            plan.push(
+                CreateUsersAndGroups::plan(self.settings.clone())
+                    .await
+                    .map_err(PlannerError::Action)?
+                    .boxed(),
+            );
+        }
         plan.push(
             ConfigureNix::plan(ShellProfileLocations::default(), &self.settings)
                 .await

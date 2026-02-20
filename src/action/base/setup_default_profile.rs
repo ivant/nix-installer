@@ -74,10 +74,8 @@ impl Action for SetupDefaultProfile {
         load_db_command.stdin(std::process::Stdio::piped());
         load_db_command.stdout(std::process::Stdio::piped());
         load_db_command.stderr(std::process::Stdio::piped());
-        load_db_command.env(
-            "HOME",
-            dirs::home_dir().ok_or_else(|| Self::error(SetupDefaultProfileError::NoRootHome))?,
-        );
+        load_db_command.args(["--option", "build-users-group", ""]);
+        load_db_command.env("HOME", crate::profile::home_for_nix());
         load_db_command.env_remove("NIX_REMOTE");
         tracing::trace!(
             "Executing `{:?}` with stdin from `{}`",
