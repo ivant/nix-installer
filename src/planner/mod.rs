@@ -196,6 +196,33 @@ impl BuiltinPlanner {
         }
     }
 
+    fn is_running_in_container() -> bool {
+        if !std::env::var_os("container").unwrap_or_default().is_empty() {
+            return true;
+        }
+        ["/run/.containerenv", "/.dockerenv"]
+            .iter()
+            .any(|path| std::fs::exists(path).is_ok_and(|exists| exists))
+    }
+
+    fn is_bootc_container() -> bool {
+        if !Self::is_running_in_container() {
+            tracing::debug!("Not running in container");
+            return false;
+        }
+        let has_bootc = std::process::Command::new("bootc")
+            .arg("status")
+            .arg("--json")
+            .output()
+            .is_ok_and(|output| output.status.success());
+        if has_bootc {
+            tracing::debug!("Working bootc binary detected");
+        } else {
+            tracing::debug!("Working bootc binary not detected");
+        }
+        has_bootc
+    }
+
     async fn detect_linux_distro() -> Result<Self, PlannerError> {
         let is_steam_deck =
             os_release::OsRelease::new().is_ok_and(|os_release| os_release.id == "steamos");
@@ -203,6 +230,11 @@ impl BuiltinPlanner {
             return Ok(Self::SteamDeck(steam_deck::SteamDeck::default().await?));
         }
 
+        if Self::is_bootc_container() {
+            todo!("Bootc containers are not supported yet");
+        }
+        // OSTree detection should go after Bootc detection, since Bootc
+        // currently relies on ostree and ships it.
         let is_ostree = std::process::Command::new("ostree")
             .arg("remote")
             .arg("list")
