@@ -3,6 +3,30 @@ use std::path::{Path, PathBuf};
 pub(crate) mod nixenv;
 pub(crate) mod nixprofile;
 
+/// Return a HOME directory suitable for passing to nix commands.
+///
+/// Several nix commands (nix-store, nix-env, nix profile) unconditionally
+/// try to read HOME for user configuration even when operating on system
+/// profiles. They don't write to HOME, but they fail if the directory
+/// doesn't exist or isn't readable.
+///
+/// In some environments (e.g. bootc/ostree containers where /root is a
+/// symlink to /var/roothome that may not exist yet), the home directory
+/// is unavailable at install time. In that case we fall back to /tmp,
+/// which is always present and readable.
+pub(crate) fn home_for_nix() -> PathBuf {
+    if let Some(home) = dirs::home_dir() {
+        if home.try_exists().unwrap_or(false) {
+            return home;
+        }
+        tracing::debug!(
+            "Home directory `{}` does not exist, falling back to /tmp for nix commands",
+            home.display(),
+        );
+    }
+    std::env::temp_dir()
+}
+
 trait NixCommandExt {
     fn set_nix_options(&mut self) -> Result<&mut tokio::process::Command, Error>;
 }
@@ -13,7 +37,7 @@ impl NixCommandExt for tokio::process::Command {
             .args(["--option", "substitute", "false"])
             .args(["--option", "post-build-hook", ""])
             .env_remove("NIX_REMOTE")
-            .env("HOME", dirs::home_dir().ok_or(Error::NoRootHome)?))
+            .env("HOME", home_for_nix()))
     }
 }
 
