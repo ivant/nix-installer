@@ -223,7 +223,7 @@ impl Planner for Bootc {
         // We are following best practices for Bootc and modern systemd-based systems here
         // by creating the build group and users through systemd-sysusers.
         plan.push(
-            CreateUsersAndGroupsSysUsers::plan(&self.settings)
+            CreateUsersAndGroupsSysUsers::plan(&self.settings, false)
                 .await
                 .map_err(PlannerError::Action)?
                 .boxed(),

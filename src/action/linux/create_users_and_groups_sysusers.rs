@@ -17,17 +17,25 @@ pub struct CreateUsersAndGroupsSysUsers {
     pub(crate) nix_build_user_count: u32,
     pub(crate) nix_build_user_prefix: String,
     pub(crate) nix_build_user_id_base: u32,
+    /// Whether to run `systemd-sysusers` after writing the config file.
+    /// Set to false for container builds where systemd is not running;
+    /// the users will be created on first boot instead.
+    pub(crate) run_sysusers: bool,
 }
 
 impl CreateUsersAndGroupsSysUsers {
     #[tracing::instrument(level = "debug", skip_all)]
-    pub async fn plan(settings: &CommonSettings) -> Result<StatefulAction<Self>, ActionError> {
+    pub async fn plan(
+        settings: &CommonSettings,
+        run_sysusers: bool,
+    ) -> Result<StatefulAction<Self>, ActionError> {
         Ok(Self {
             nix_build_group_name: settings.nix_build_group_name.clone(),
             nix_build_group_id: settings.nix_build_group_id,
             nix_build_user_count: settings.nix_build_user_count,
             nix_build_user_prefix: settings.nix_build_user_prefix.clone(),
             nix_build_user_id_base: settings.nix_build_user_id_base,
+            run_sysusers,
         }
         .into())
     }
@@ -71,16 +79,19 @@ impl Action for CreateUsersAndGroupsSysUsers {
     }
 
     fn execute_description(&self) -> Vec<ActionDescription> {
-        vec![
+        let mut descs = vec![
             ActionDescription::new(
                 self.tracing_synopsis(),
                 vec!["The Nix daemon requires system users (and a group they share) which it can act as in order to build".into()],
             ),
-            ActionDescription::new(
+        ];
+        if self.run_sysusers {
+            descs.push(ActionDescription::new(
                 format!("Run `systemd-sysusers {SYSUSERS_PATH}` to create the users and group"),
                 vec!["Build users and group are required for the rest of the installation to succeed".into()],
-            ),
-        ]
+            ));
+        }
+        descs
     }
 
     #[tracing::instrument(level = "debug", skip_all)]
@@ -91,6 +102,7 @@ impl Action for CreateUsersAndGroupsSysUsers {
             nix_build_group_id,
             nix_build_user_prefix,
             nix_build_user_id_base,
+            run_sysusers,
         } = self;
 
         let mut nix_sysusers_content = formatdoc! {
@@ -122,23 +134,28 @@ impl Action for CreateUsersAndGroupsSysUsers {
             .map_err(|e| ActionErrorKind::Write(SYSUSERS_PATH.into(), e))
             .map_err(Self::error)?;
 
-        execute_command(Command::new("systemd-sysusers").arg(SYSUSERS_PATH))
-            .await
-            .map_err(Self::error)?;
+        if *run_sysusers {
+            execute_command(Command::new("systemd-sysusers").arg(SYSUSERS_PATH))
+                .await
+                .map_err(Self::error)?;
+        }
         Ok(())
     }
 
     fn revert_description(&self) -> Vec<ActionDescription> {
-        vec![
+        let mut descs = vec![
             ActionDescription::new(
                 format!("Remove {} containing the build users and group", SYSUSERS_PATH),
                 vec!["The Nix daemon requires system users (and a group they share) which it can act as in order to build".into()],
             ),
-            ActionDescription::new(
-                format!("Run `systemd-sysusers {SYSUSERS_PATH}` to remove the users and group"),
+        ];
+        if self.run_sysusers {
+            descs.push(ActionDescription::new(
+                format!("Run `systemd-sysusers` to reconcile users and group after removal"),
                 vec![],
-            ),
-        ]
+            ));
+        }
+        descs
     }
 
     #[tracing::instrument(level = "debug", skip_all)]
@@ -147,9 +164,11 @@ impl Action for CreateUsersAndGroupsSysUsers {
             .await
             .map_err(|e| ActionErrorKind::Remove(SYSUSERS_PATH.into(), e))
             .map_err(Self::error)?;
-        execute_command(&mut Command::new("systemd-sysusers"))
-            .await
-            .map_err(Self::error)?;
+        if self.run_sysusers {
+            execute_command(&mut Command::new("systemd-sysusers"))
+                .await
+                .map_err(Self::error)?;
+        }
         Ok(())
     }
 }

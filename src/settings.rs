@@ -145,7 +145,14 @@ pub struct CommonSettings {
     )]
     pub nix_build_user_id_base: u32,
 
-    #[cfg_attr(all(target_os = "linux", feature = "cli"), clap(long, action))]
+    /// Use systemd-sysusers to create the Nix build users and group instead of
+    /// useradd/groupadd. This writes a sysusers.d configuration file and invokes
+    /// systemd-sysusers to create the accounts. Recommended for bootc/ostree
+    /// systems where traditional user management tools may not be available.
+    #[cfg_attr(
+        all(target_os = "linux", feature = "cli"),
+        clap(long, action, env = "NIX_INSTALLER_USE_SYSTEMD_SYSUSERS")
+    )]
     pub use_systemd_sysusers: bool,
 
     /// The Nix package URL
