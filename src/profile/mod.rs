@@ -36,6 +36,7 @@ impl NixCommandExt for tokio::process::Command {
         Ok(self
             .args(["--option", "substitute", "false"])
             .args(["--option", "post-build-hook", ""])
+            .args(["--option", "build-users-group", ""])
             .env_remove("NIX_REMOTE")
             .env("HOME", home_for_nix()))
     }
