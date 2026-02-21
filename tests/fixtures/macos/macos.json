@@ -1270,7 +1270,8 @@
       "ssl_cert_file": null,
       "extra_conf": [],
       "force": false,
-      "skip_nix_conf": false
+      "skip_nix_conf": false,
+      "use_systemd_sysusers": false
     },
     "encrypt": null,
     "case_sensitive": false,
